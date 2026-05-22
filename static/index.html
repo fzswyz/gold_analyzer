@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>积存金智能分析助手</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script>
+tailwind.config = { theme: { extend: { colors: {
+  bg: '#0d1117', card: '#161b22', gold: '#D4AF37',
+  success: '#2ea043', warning: '#e3b341', danger: '#f85149',
+  text: '#e6edf3', muted: '#8b949e', border: '#30363d', input: '#21262d',
+}}} }
+</script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; background: #0d1117; color: #e6edf3; overflow: hidden; height: 100vh; }
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: #0d1117; }
+::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+.chat-bubble { max-width: 85%; padding: 12px 16px; border-radius: 12px; line-height: 1.6; font-size: 14px; }
+.chat-bubble.user { background: #1f2a37; border: 1px solid #30363d; margin-left: auto; }
+.chat-bubble.assistant { background: #161b22; border: 1px solid #30363d; }
+.chat-bubble h2 { font-size: 16px; color: #D4AF37; margin: 12px 0 8px; }
+.chat-bubble h3 { font-size: 14px; color: #e6edf3; margin: 10px 0 6px; }
+.chat-bubble p { margin: 4px 0; }
+.chat-bubble ul { padding-left: 18px; margin: 4px 0; }
+.chat-bubble hr { border-color: #30363d; margin: 12px 0; }
+.chat-bubble em { color: #8b949e; }
+.chat-bubble strong { color: #D4AF37; }
+.signal-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.signal-dot.bull { background: #2ea043; }
+.signal-dot.neutral { background: #e3b341; }
+.signal-dot.bear { background: #f85149; }
+.signal-dot.unavailable { background: #484f58; }
+.tab-btn { padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; transition: all 0.2s; border: 1px solid #30363d; background: transparent; color: #8b949e; white-space: nowrap; }
+.tab-btn.active { background: #1f2a37; color: #D4AF37; border-color: #D4AF37; }
+.tab-btn:hover:not(.active) { background: #21262d; color: #e6edf3; }
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.5; } }
+.loading { animation: pulse 1.5s infinite; }
+.quick-btn { padding: 6px 12px; border-radius: 16px; font-size: 12px; cursor: pointer; border: 1px solid #30363d; background: #21262d; color: #8b949e; transition: all 0.2s; white-space: nowrap; }
+.quick-btn:hover { border-color: #D4AF37; color: #D4AF37; background: #1f2a37; }
+.agent-group { margin-bottom: 4px; }
+.agent-group-header { font-size: 11px; color: #8b949e; padding: 4px 8px 2px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+</style>
+</head>
+<body class="flex h-screen">
+
+<!-- LEFT SIDEBAR -->
+<aside class="w-[260px] flex-shrink-0 bg-card border-r border-border flex flex-col p-4 gap-3 overflow-y-auto">
+  <div class="text-center pb-3 border-b border-border">
+    <div class="text-xs text-muted mb-1">Au9999 实时金价</div>
+    <div class="text-3xl font-bold text-gold" id="currentPrice">--</div>
+    <div class="text-sm mt-1" id="priceChange"><span class="text-muted">加载中...</span></div>
+    <div class="text-xs text-muted mt-1" id="lastUpdated"></div>
+  </div>
+
+  <div class="text-center pb-3 border-b border-border">
+    <div class="text-xs text-muted mb-1">综合信号评分</div>
+    <div class="relative w-28 h-28 mx-auto"><canvas id="scoreGauge"></canvas></div>
+    <div class="text-lg font-bold mt-1" id="overallSignal">--</div>
+  </div>
+
+  <div class="flex-1 overflow-y-auto" id="signalPanel">
+    <div class="text-xs text-muted">加载中...</div>
+  </div>
+
+  <div class="py-2 border-t border-border">
+    <div class="text-xs text-muted">定投系数</div>
+    <div class="text-xl font-bold" id="dcaMultiplier">1.0</div>
+    <div class="text-xs text-muted mt-0.5" id="dcaSuggestion">正常节奏</div>
+  </div>
+
+  <div class="pt-3 border-t border-border text-xs text-muted">
+    已索引研报: <span id="reportCount" class="text-gold font-bold">0</span> 份
+  </div>
+</aside>
+
+<!-- CENTER: Chat -->
+<main class="flex-1 flex flex-col min-w-[400px]">
+  <header class="flex items-center justify-between px-6 py-3 border-b border-border bg-card flex-shrink-0">
+    <div class="flex items-center gap-3">
+      <h1 class="text-lg font-bold text-gold">积存金智能分析</h1>
+      <span class="text-xs text-muted bg-input px-2 py-0.5 rounded">v2.0</span>
+    </div>
+    <span class="text-xs text-muted">市场数据分析工具，不构成投资建议</span>
+  </header>
+
+  <div class="flex gap-2 px-6 py-2 border-b border-border bg-card/50 flex-shrink-0 overflow-x-auto">
+    <button class="quick-btn" onclick="sendQuick('现在黄金贵不贵？')">黄金贵不贵？</button>
+    <button class="quick-btn" onclick="sendQuick('目前适合积存黄金吗？')">适合积存吗？</button>
+    <button class="quick-btn" onclick="sendQuick('当前宏观环境对黄金有什么影响？')">宏观环境影响</button>
+    <button class="quick-btn" onclick="sendQuick('资金流向怎么看？')">资金流向分析</button>
+    <button class="quick-btn" onclick="sendQuick('给我一份全面分析')">全面分析</button>
+  </div>
+
+  <div class="flex-1 overflow-y-auto p-6 space-y-4" id="chatHistory">
+    <div class="chat-bubble assistant">
+      <p>你好！我是<b>积存金智能分析助手</b> v2.0。</p>
+      <p class="mt-2">基于 <b>7 Agent × 17 Skill</b> 架构，覆盖：</p>
+      <ul class="mt-1">
+        <li><b>技术面</b>（6 Skill）— 分位、均线、动量、波动率、K线形态、支撑压力</li>
+        <li><b>宏观面</b>（4 Skill）— 实际利率、美元、美联储、VIX</li>
+        <li><b>资金面</b>（5 Skill）— CFTC、ETF、SGE溢价、矿业股、央行购金</li>
+        <li><b>季节面</b>（2 Skill）— 月度胜率、FOMC事件</li>
+      </ul>
+      <p class="mt-2 text-xs text-muted">点击上方快捷问题或输入你的问题开始分析</p>
+    </div>
+  </div>
+
+  <div class="px-6 py-4 border-t border-border bg-card flex-shrink-0">
+    <div class="flex gap-3">
+      <input type="text" id="chatInput" placeholder="输入你的问题..."
+        class="flex-1 bg-input border border-border rounded-lg px-4 py-2.5 text-sm text-text placeholder-muted focus:outline-none focus:border-gold transition-colors"
+        onkeydown="if(event.key==='Enter') sendMessage()" />
+      <button id="sendBtn" onclick="sendMessage()"
+        class="px-6 py-2.5 bg-gold text-black font-bold rounded-lg hover:bg-yellow-500 transition-colors text-sm">发送</button>
+    </div>
+  </div>
+</main>
+
+<!-- RIGHT PANEL -->
+<aside class="w-[300px] flex-shrink-0 bg-card border-l border-border flex flex-col">
+  <div class="flex border-b border-border px-3 pt-3 gap-1">
+    <button class="tab-btn active" onclick="switchTab('chart')">走势图</button>
+    <button class="tab-btn" onclick="switchTab('macro')">宏观</button>
+    <button class="tab-btn" onclick="switchTab('flow')">资金</button>
+    <button class="tab-btn" onclick="switchTab('report')">研报</button>
+  </div>
+  <div class="flex-1 overflow-y-auto p-3" id="rightPanel">
+    <div id="tab-chart">
+      <div class="text-xs text-muted mb-2">金价走势（近6月）</div>
+      <div style="height:200px"><canvas id="priceChart"></canvas></div>
+      <div class="text-xs text-muted mt-3 mb-1">月度胜率（近5年）</div>
+      <div style="height:160px"><canvas id="seasonChart"></canvas></div>
+    </div>
+    <div id="tab-macro" class="hidden">
+      <div class="text-xs text-muted mb-2">10年期实际利率（近1年）</div>
+      <div style="height:200px"><canvas id="macroChart"></canvas></div>
+    </div>
+    <div id="tab-flow" class="hidden">
+      <div class="text-xs text-muted mb-2">CFTC净多头持仓（近1年）</div>
+      <div style="height:200px"><canvas id="flowChart"></canvas></div>
+    </div>
+    <div id="tab-report" class="hidden">
+      <div class="text-xs text-muted mb-2">研报管理</div>
+      <div class="border-2 border-dashed border-border rounded-lg p-6 text-center cursor-pointer hover:border-gold transition-colors"
+           onclick="document.getElementById('reportUpload').click()">
+        <div class="text-2xl text-muted mb-1">+</div>
+        <div class="text-xs text-muted">拖拽或点击上传PDF研报</div>
+        <input type="file" id="reportUpload" accept=".pdf" class="hidden" onchange="uploadReport(this)" />
+      </div>
+      <div id="reportList" class="mt-4 space-y-2 text-xs"></div>
+    </div>
+  </div>
+</aside>
+
+<script>
+// ── State ───────────────────────────────────────────────────────────
+let priceChart=null, seasonChart=null, macroChart=null, flowChart=null, scoreGauge=null;
+let currentTab='chart';
+marked.setOptions({breaks:true});
+
+// ── Init ────────────────────────────────────────────────────────────
+document.addEventListener('DOMContentLoaded', ()=>{
+  loadDashboard();
+  loadChartData();
+  loadReports();
+  initScoreGauge();
+});
+
+// ── Dashboard ───────────────────────────────────────────────────────
+async function loadDashboard(){
+  try{
+    const resp=await fetch('/api/dashboard');
+    const d=await resp.json();
+    document.getElementById('currentPrice').textContent=d.current_price.toFixed(1);
+    const chg=d.price_change_pct;
+    document.getElementById('priceChange').innerHTML=chg>=0
+      ?`<span class="text-success font-bold">+${chg.toFixed(2)}%</span>`
+      :`<span class="text-danger font-bold">${chg.toFixed(2)}%</span>`;
+    document.getElementById('lastUpdated').textContent='更新于 '+d.last_updated;
+    document.getElementById('overallSignal').textContent=d.overall_score+'/10 '+d.overall_signal;
+    document.getElementById('reportCount').textContent=d.report_count;
+    updateDcaMultiplier(d.dca_multiplier);
+    updateScoreGauge(d.overall_score);
+    updateSignalPanel(d.agent_results);
+  }catch(e){ console.error('Dashboard load failed',e); }
+}
+
+function updateSignalPanel(agentResults){
+  if(!agentResults){return;}
+  const agentNames={'technical':'技术面','macro':'宏观面','flow':'资金面','season':'季节面','report':'研报'};
+
+  let html='';
+  for(const ar of agentResults){
+    if(!ar.skill_results||ar.skill_results.length===0) continue;
+    html+=`<div class="agent-group"><div class="agent-group-header">${agentNames[ar.agent_id]||ar.agent_id} (${ar.agent_score}/10)</div>`;
+    for(const sr of ar.skill_results){
+      const sig=sr.signal||'中性';
+      let cls='neutral';
+      if(sig.includes('看多')||sig==='BULLISH') cls='bull';
+      else if(sig.includes('看空')||sig==='BEARISH') cls='bear';
+      else if(sig==='不可用'||sig==='UNAVAILABLE') cls='unavailable';
+      const scoreBadge=sr.available!==false?`<span class="text-muted text-xs">${sr.score}</span>`:'';
+      html+=`<div class="flex items-center justify-between py-1 px-2 rounded hover:bg-input/50 transition-colors">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="signal-dot ${cls}"></span>
+          <span class="text-xs truncate">${sr.skill_name}</span>
+        </div>
+        <span class="flex items-center gap-1.5 text-xs flex-shrink-0 ml-2">${scoreBadge}<span class="${cls==='bull'?'text-success':cls==='bear'?'text-danger':'text-warning'}">${sig}</span></span>
+      </div>`;
+    }
+    html+='</div>';
+  }
+  document.getElementById('signalPanel').innerHTML=html||'<div class="text-xs text-muted">暂无数据</div>';
+}
+
+// ── DCA Multiplier ───────────────────────────────────────────────────
+function updateDcaMultiplier(dca){
+  if(dca===undefined||dca===null) return;
+  document.getElementById('dcaMultiplier').textContent=dca.toFixed(2)+'x';
+  let suggestion='正常节奏';
+  if(dca>=1.2) suggestion='加速定投';
+  else if(dca>=1.1) suggestion='适度加量';
+  else if(dca>=0.9) suggestion='正常节奏';
+  else if(dca>=0.8) suggestion='放缓定投';
+  else suggestion='暂停观察';
+  document.getElementById('dcaSuggestion').textContent=suggestion;
+  document.getElementById('dcaMultiplier').className='text-xl font-bold '+(dca>=1.1?'text-success':dca>=0.85?'text-warning':'text-danger');
+}
+
+// ── Score Gauge ─────────────────────────────────────────────────────
+function initScoreGauge(){
+  const c=document.getElementById('scoreGauge');
+  if(!c) return;
+  scoreGauge=new Chart(c,{type:'doughnut',
+    data:{datasets:[{data:[5,5],backgroundColor:['#D4AF37','#21262d'],borderWidth:0,circumference:270,rotation:225}]},
+    options:{responsive:true,maintainAspectRatio:true,cutout:'80%',plugins:{legend:{display:false},tooltip:{enabled:false}}}
+  });
+}
+function updateScoreGauge(score){
+  if(!scoreGauge){initScoreGauge();}
+  scoreGauge.data.datasets[0].data=[score,10-score];
+  scoreGauge.update();
+}
+
+// ── Charts ──────────────────────────────────────────────────────────
+async function loadChartData(){
+  try{
+    const resp=await fetch('/api/chart-data');
+    const d=await resp.json();
+    renderPriceChart(d.price_history,d.ma20,d.ma60);
+    renderSeasonChart(d.monthly_win_rates);
+    renderMacroChart(d.real_rates);
+    renderFlowChart(d.cot_history);
+  }catch(e){console.error('Chart load failed',e);}
+}
+
+function renderPriceChart(history,ma20,ma60){
+  const ctx=document.getElementById('priceChart');
+  if(!ctx) return;
+  if(priceChart) priceChart.destroy();
+  const dates=history.map(r=>r.date);
+  const closes=history.map(r=>r.close);
+  priceChart=new Chart(ctx,{type:'line',
+    data:{labels:dates,datasets:[
+      {label:'收盘价',data:closes,borderColor:'#D4AF37',borderWidth:1.5,pointRadius:0,tension:0.1},
+      {label:'MA20',data:Array(dates.length).fill(ma20),borderColor:'#58a6ff',borderWidth:1,pointRadius:0,borderDash:[4,2]},
+      {label:'MA60',data:Array(dates.length).fill(ma60),borderColor:'#f78166',borderWidth:1,pointRadius:0,borderDash:[4,2]},
+    ]},
+    options:{responsive:true,maintainAspectRatio:false,
+      plugins:{legend:{labels:{color:'#8b949e',font:{size:10},boxWidth:12}}},
+      scales:{
+        x:{ticks:{color:'#8b949e',font:{size:9},maxTicksLimit:8},grid:{color:'#21262d'}},
+        y:{ticks:{color:'#8b949e',font:{size:9}},grid:{color:'#21262d'}},
+      }
+    }
+  });
+}
+
+function renderSeasonChart(wr){
+  const ctx=document.getElementById('seasonChart');
+  if(!ctx||!wr) return;
+  if(seasonChart) seasonChart.destroy();
+  const months=['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+  const colors=wr.map(r=>r>0.6?'#2ea043':r<0.4?'#f85149':'#e3b341');
+  seasonChart=new Chart(ctx,{type:'bar',
+    data:{labels:months,datasets:[{label:'胜率',data:wr,backgroundColor:colors,borderRadius:4}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false}},
+      scales:{
+        x:{ticks:{color:'#8b949e',font:{size:9}},grid:{display:false}},
+        y:{ticks:{color:'#8b949e',font:{size:9},callback:v=>(v*100)+'%'},grid:{color:'#21262d'},min:0,max:1},
+      }
+    }
+  });
+}
+
+function renderMacroChart(rates){
+  const ctx=document.getElementById('macroChart');
+  if(!ctx||!rates) return;
+  if(macroChart) macroChart.destroy();
+  macroChart=new Chart(ctx,{type:'line',
+    data:{labels:rates.map(r=>r.date),datasets:[{label:'实际利率%',data:rates.map(r=>r.value),borderColor:'#f78166',borderWidth:1.5,pointRadius:0}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#8b949e',font:{size:10}}}},
+      scales:{
+        x:{ticks:{color:'#8b949e',font:{size:9},maxTicksLimit:8},grid:{color:'#21262d'}},
+        y:{ticks:{color:'#8b949e',font:{size:9}},grid:{color:'#21262d'}},
+      }
+    }
+  });
+}
+
+function renderFlowChart(cot){
+  const ctx=document.getElementById('flowChart');
+  if(!ctx||!cot) return;
+  if(flowChart) flowChart.destroy();
+  flowChart=new Chart(ctx,{type:'bar',
+    data:{labels:cot.map(r=>r.date),datasets:[{label:'净多头(手)',data:cot.map(r=>r.net_long),backgroundColor:'#D4AF37',borderRadius:2}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{labels:{color:'#8b949e',font:{size:10}}}},
+      scales:{
+        x:{ticks:{color:'#8b949e',font:{size:9},maxTicksLimit:8},grid:{display:false}},
+        y:{ticks:{color:'#8b949e',font:{size:9}},grid:{color:'#21262d'}},
+      }
+    }
+  });
+}
+
+// ── Tabs ────────────────────────────────────────────────────────────
+function switchTab(name){
+  currentTab=name;
+  document.querySelectorAll('.tab-btn').forEach(b=>{
+    const t=b.textContent.trim();
+    b.classList.toggle('active',(name==='chart'&&t==='走势图')||(name==='macro'&&t==='宏观')||(name==='flow'&&t==='资金')||(name==='report'&&t==='研报'));
+  });
+  ['chart','macro','flow','report'].forEach(t=>{
+    document.getElementById('tab-'+t).classList.toggle('hidden',t!==name);
+  });
+}
+
+// ── Chat ────────────────────────────────────────────────────────────
+function sendQuick(msg){document.getElementById('chatInput').value=msg;sendMessage();}
+
+async function sendMessage(retryCount=0){
+  const input=document.getElementById('chatInput');
+  const btn=document.getElementById('sendBtn');
+  const msg=input.value.trim();
+  if(!msg) return;
+  if(retryCount===0){ input.value=''; addChatBubble('user',msg); }
+  btn.disabled=true; btn.textContent='...';
+
+  const loadEl=retryCount===0?addLoadingBubble('正在识别意图...'):null;
+  let synthBubble=null;
+
+  try{
+    const resp=await fetch('/api/chat',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({message:msg,history:[]})
+    });
+    if(!resp.ok){
+      if(loadEl) loadEl.remove();
+      addChatBubble('assistant','服务暂不可用，请稍后重试。\n\n---\n*以上内容仅为市场数据统计分析，不构成任何投资建议。*');
+      btn.disabled=false; btn.textContent='发送'; return;
+    }
+
+    const reader=resp.body.getReader();
+    const decoder=new TextDecoder();
+    let buffer='', currentEvent=null, fullText='';
+    const runningAgents=new Set();
+
+    while(true){
+      const {done,value}=await reader.read();
+      if(done) break;
+      buffer+=decoder.decode(value,{stream:true});
+      const lines=buffer.split('\n');
+      buffer=lines.pop();
+
+      for(const line of lines){
+        if(line.startsWith('event: ')){ currentEvent=line.slice(7).trim(); continue; }
+        if(!line.startsWith('data: ')||!currentEvent) continue;
+        try{
+          const data=JSON.parse(line.slice(6));
+          switch(currentEvent){
+          case 'routing':
+            if(loadEl&&data.agents_to_call) updateLoadingText(new Set(data.agents_to_call));
+            break;
+          case 'agent_start':
+            runningAgents.add(data.agent_name||data.agent_id);
+            if(loadEl) updateLoadingText(runningAgents);
+            break;
+          case 'agent_done':
+            runningAgents.delete(data.agent_name||data.agent_id);
+            if(runningAgents.size>0&&loadEl) updateLoadingText(runningAgents);
+            break;
+          case 'synthesis_start':
+            if(loadEl) loadEl.remove();
+            synthBubble=addChatBubble('assistant','');
+            break;
+          case 'synthesis_chunk':
+            if(data.text){ fullText+=data.text; updateSynthesisBubble(synthBubble,fullText); }
+            break;
+          case 'done':
+            if(data.agent_results) updateSignalPanel(data.agent_results);
+            if(data.overall_score!==undefined) updateScoreGauge(data.overall_score);
+            if(data.overall_signal) document.getElementById('overallSignal').textContent=data.overall_score+'/10 '+data.overall_signal;
+            if(data.dca_multiplier!==undefined) updateDcaMultiplier(data.dca_multiplier);
+            loadDashboard();
+            loadChartData();
+            break;
+          }
+        }catch(e){ console.warn('SSE parse error',e); }
+        currentEvent=null;
+      }
+    }
+
+    if(!fullText&&!synthBubble) addChatBubble('assistant','分析完成，请查看左侧信号面板获取最新指标。\n\n---\n*以上内容仅为市场数据统计分析，不构成任何投资建议。*');
+
+  }catch(e){
+    console.error('Chat error',e);
+    if(loadEl) loadEl.remove();
+    if(retryCount<2){
+      setTimeout(()=>sendMessage(retryCount+1),1000*(retryCount+1));
+      return;
+    }
+    addChatBubble('assistant','分析服务暂时无法连接，请稍后重试。\n\n---\n*以上内容仅为市场数据统计分析，不构成任何投资建议。*');
+  }
+  btn.disabled=false; btn.textContent='发送';
+}
+
+function updateSynthesisBubble(bubble,text){
+  if(!bubble) return;
+  bubble.innerHTML=`<div class="chat-bubble assistant">${marked.parse(text)}</div>`;
+  document.getElementById('chatHistory').scrollTop=document.getElementById('chatHistory').scrollHeight;
+}
+
+function addChatBubble(role,text){
+  const div=document.createElement('div');
+  div.className='flex '+(role==='user'?'justify-end':'justify-start');
+  div.innerHTML=`<div class="chat-bubble ${role}">${role==='user'?escapeHtml(text):marked.parse(text)}</div>`;
+  document.getElementById('chatHistory').appendChild(div);
+  document.getElementById('chatHistory').scrollTop=document.getElementById('chatHistory').scrollHeight;
+  return div;
+}
+
+function addLoadingBubble(defaultText){
+  const div=document.createElement('div');
+  div.className='flex justify-start';
+  div.innerHTML=`<div class="chat-bubble assistant"><div class="loading flex items-center gap-2 text-sm text-muted" id="loadingText">${escapeHtml(defaultText)}</div></div>`;
+  document.getElementById('chatHistory').appendChild(div);
+  document.getElementById('chatHistory').scrollTop=document.getElementById('chatHistory').scrollHeight;
+  return div;
+}
+
+function updateLoadingText(agents){
+  const el=document.getElementById('loadingText');
+  if(!el) return;
+  const names={'technical':'技术面','macro':'宏观','flow':'资金','season':'季节','report':'研报'};
+  const parts=['正在分析'];
+  for(const a of agents){
+    const n=names[a]||a;
+    parts.push(`<span class="text-gold">${n}</span>`);
+  }
+  parts.push('...');
+  el.innerHTML=parts.join(' · ');
+}
+
+function escapeHtml(text){
+  const d=document.createElement('div');
+  d.textContent=text;
+  return d.innerHTML;
+}
+
+// ── Reports ─────────────────────────────────────────────────────────
+async function loadReports(){
+  try{
+    const resp=await fetch('/api/reports');
+    const d=await resp.json();
+    const list=document.getElementById('reportList');
+    if(!d.reports||d.reports.length===0){list.innerHTML='<div class="text-muted">暂无已索引研报</div>';return;}
+    list.innerHTML=d.reports.map(r=>`<div class="p-2 rounded bg-input border border-border"><div class="font-medium text-gold">${r.report_id}</div><div class="text-muted">${r.upload_time}</div></div>`).join('');
+  }catch(e){}
+}
+
+async function uploadReport(input){
+  const file=input.files[0];
+  if(!file) return;
+  const fd=new FormData();
+  fd.append('file',file);
+  try{
+    const resp=await fetch('/api/reports/upload',{method:'POST',body:fd});
+    const d=await resp.json();
+    if(d.error){alert(d.error);return;}
+    loadReports();
+    addChatBubble('assistant',`**研报已上传并解析**\n\n- 报告ID: ${d.report_id}\n- 摘要: ${d.summary||'待Claude API提取观点'}\n\n---\n*以上内容仅为市场数据统计分析，不构成任何投资建议。*`);
+  }catch(e){alert('上传失败');}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+anthropic
+openai
+httpx
+pandas
+numpy
+ta
+python-dotenv
+requests
+aiofiles
+PyMuPDF
+chromadb
+sentence-transformers
